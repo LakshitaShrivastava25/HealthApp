@@ -54,6 +54,85 @@ function isTimeout(err: unknown) {
   return e?.code === 'ECONNABORTED' || /timeout/i.test(e?.message ?? '');
 }
 
+/**
+ * Worth trying a second time: the connection never completed, or the server
+ * answered 5xx. Both are transient by nature — a dropped packet, a restart, a
+ * database connection that died while idle. A timeout is deliberately not
+ * retryable: the caller already waited the full LOCK_TIMEOUT_MS, and another
+ * round of that is a minute of staring at a spinner.
+ */
+function isRetryable(err: unknown) {
+  const status = (err as ApiError)?.response?.status;
+  if (status === undefined) return !isTimeout(err);
+  return status >= 500;
+}
+
+const RETRY_DELAY_MS = 1200;
+
+/**
+ * A short, safe tag identifying a failure from a screenshot alone:
+ * "ERR_NETWORK · check-number", "HTTP 500 · send-otp".
+ *
+ * Deliberately narrow. The axios message can carry the full URL, and ours
+ * carry query strings like ?acting_as=, so only the code and the status are
+ * used — never a URL, a phone number or a token.
+ */
+function errorTagFor(err: unknown, request: string): string {
+  const e = err as ApiError;
+  const status = e?.response?.status;
+  const code = status !== undefined ? `HTTP ${status}` : e?.code || 'ERR_NETWORK';
+  return `${code} · ${request}`;
+}
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Which step the number leads to, with one retry on a transient failure.
+ *
+ * The retry is the point: before it, a single dropped request or one 500 from
+ * a restarting server was a dead end on the first screen of the app, with no
+ * way forward. That is what App Review saw.
+ */
+async function lookupNextStep(phone: string): Promise<'pin' | 'otp'> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const { data } = await mpinApi.checkNumber(phone);
+      if (data?.next === 'pin' || data?.next === 'otp') return data.next;
+      // A proxy's HTML error page parses as a string, not an object, so
+      // destructuring it yields undefined rather than throwing. Falling
+      // through on that used to send a code nobody asked for.
+      throw Object.assign(new Error('Unexpected check-number body'), {
+        response: { status: 502 },
+      });
+    } catch (err) {
+      // A backend without the lookup (404) can still take the PIN.
+      if ((err as ApiError)?.response?.status === 404) return 'pin';
+      if (attempt === 0 && isRetryable(err)) {
+        await wait(RETRY_DELAY_MS);
+        continue;
+      }
+      throw err;
+    }
+  }
+}
+
+/**
+ * What to say when the number lookup fails. The distinction that matters is
+ * ours-vs-theirs: telling someone to check their connection when our own
+ * server returned 500 sends them to reboot a router that was never the
+ * problem — and that is the message App Review photographed.
+ */
+function describeCheckNumberError(err: unknown): string {
+  const status = (err as ApiError)?.response?.status;
+  if (status === 429) return 'Too many attempts. Please wait a few minutes and try again.';
+  if (isTimeout(err)) return 'CuraPath is taking too long to answer. Please try again.';
+  if (status !== undefined && status >= 500) {
+    return 'CuraPath is having trouble at our end. Please try again in a moment.';
+  }
+  if (status !== undefined) return 'Something went wrong signing in. Please try again.';
+  return 'Could not reach CuraPath. Check your connection and try again.';
+}
+
 /** The cooldown a 429 asks us to wait, in seconds, or 0 when it carries none. */
 function retryAfterSeconds(err: unknown): number {
   const e = err as ApiError;
@@ -142,6 +221,14 @@ export default function Login() {
   const [otp, setOtp] = useState('');
   const [debugOtp, setDebugOtp] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** Technical tag shown under `error` — see ErrorNote's `code` prop. */
+  const [errorTag, setErrorTag] = useState<string | null>(null);
+
+  /** Always clear the two together; a stale tag under a new message lies. */
+  function clearErrorNote() {
+    setError(null);
+    setErrorTag(null);
+  }
   const [busy, setBusy] = useState(false);
 
   /**
@@ -154,7 +241,7 @@ export default function Login() {
    *                          half-done must not leave anyone signed in.
    */
   function goBackStep() {
-    setError(null);
+    clearErrorNote();
     setMpin('');
     setOtp('');
     if (step === 'otp' && resetting) {
@@ -222,7 +309,7 @@ export default function Login() {
   async function handleSendOtp(isResend = false) {
     if (busy) return;
     Keyboard.dismiss();
-    setError(null);
+    clearErrorNote();
     setBusy(true);
     try {
       const result = await sendOtp(fullNumber);
@@ -237,6 +324,7 @@ export default function Login() {
       setTimeout(() => otpInputRef.current?.focus(), 250);
     } catch (err) {
       setError(describeError(err, 'send'));
+      setErrorTag(errorTagFor(err, 'send-otp'));
       // A 429 carries the server's own countdown. Without this the "Resend
       // code in Ns" timer only ever starts on success, so someone who was
       // rate-limited sees a bare error and taps again into the same wall.
@@ -264,32 +352,31 @@ export default function Login() {
   async function handleContinue() {
     if (!phoneReady || busy) return;
     Keyboard.dismiss();
-    setError(null);
+    clearErrorNote();
     pin.clearError();
     setMpin('');
     setResetting(false);
-    if (pinFirst) {
-      setStep('pin');
-      return;
-    }
     setBusy(true);
-    let next: 'pin' | 'otp' = 'pin';
+    let next: 'pin' | 'otp';
     try {
-      ({ next } = (await mpinApi.checkNumber(fullNumber)).data);
+      next = await lookupNextStep(fullNumber);
     } catch (err) {
-      const status = (err as ApiError)?.response?.status;
-      // A backend without the lookup (404) can still take the PIN.
-      if (status !== 404) {
-        setError(
-          status === 429
-            ? 'Too many attempts. Please wait a few minutes and try again.'
-            : isTimeout(err)
-              ? 'CuraPath is taking too long to answer. Please try again.'
-              : 'Could not reach CuraPath. Check your connection and try again.'
-        );
+      // The local hint is a fallback, never a substitute. It used to skip the
+      // lookup entirely, which stranded anyone whose PIN had gone from the
+      // server — App Lock turned off on another phone, an account deleted and
+      // remade — on a PIN screen for a PIN that no longer existed. Deleting
+      // the app did not help either: the hint lives in the keychain, which
+      // iOS keeps across an uninstall. Asking first and falling back here
+      // keeps the offline-ish convenience without the trap.
+      if (pinFirst) {
         setBusy(false);
+        setStep('pin');
         return;
       }
+      setError(describeCheckNumberError(err));
+      setErrorTag(errorTagFor(err, 'check-number'));
+      setBusy(false);
+      return;
     }
     setBusy(false);
     if (next === 'pin') setStep('pin');
@@ -298,7 +385,7 @@ export default function Login() {
 
   async function handlePinSignIn(code: string) {
     if (code.length !== 4 || busy) return;
-    setError(null);
+    clearErrorNote();
     setBusy(true);
     try {
       const ok = await pin.signInWithPin(fullNumber, code);
@@ -311,7 +398,7 @@ export default function Login() {
 
   /** Forgot PIN: the same code flow, but it ends at "choose a new PIN". */
   function handleForgotPin() {
-    setError(null);
+    clearErrorNote();
     setResetting(true);
     setMpin('');
     void handleSendOtp();
@@ -319,7 +406,7 @@ export default function Login() {
 
   async function handleVerify(code: string) {
     if (code.length !== OTP_LENGTH || busy) return;
-    setError(null);
+    clearErrorNote();
     setBusy(true);
     try {
       if (resetting) {
@@ -349,6 +436,7 @@ export default function Login() {
       router.replace('/');
     } catch (err) {
       setError(describeError(err, 'verify'));
+      setErrorTag(errorTagFor(err, 'verify-otp'));
       // A server or network failure says nothing about the code, so keep it
       // in the boxes for another tap on Verify.
       if (isCodeRejected(err)) setOtp('');
@@ -366,7 +454,7 @@ export default function Login() {
     setApiBaseUrl(trimmed || null);
     await storeApiBaseUrl(trimmed || null);
     setShowConnection(false);
-    setError(null);
+    clearErrorNote();
   }
 
   const phoneReady = isValidPhone(phone);
@@ -458,7 +546,7 @@ export default function Login() {
                     value={phone}
                     onChangeText={(digits) => {
                       setPhone(digits);
-                      if (error) setError(null);
+                      if (error) clearErrorNote();
                     }}
                     returnKeyType="go"
                     onSubmitEditing={handleContinue}
@@ -485,7 +573,7 @@ export default function Login() {
                       value={mpin}
                       onChange={(next) => {
                         setMpin(next);
-                        if (error) setError(null);
+                        if (error) clearErrorNote();
                         if (next.length === 4) void handlePinSignIn(next);
                       }}
                       disabled={busy || waitSeconds > 0}
@@ -590,7 +678,7 @@ export default function Login() {
                     onChangeText={(text) => {
                       const digits = text.replace(/\D/g, '').slice(0, OTP_LENGTH);
                       setOtp(digits);
-                      if (error) setError(null);
+                      if (error) clearErrorNote();
                       if (digits.length === OTP_LENGTH) handleVerify(digits);
                     }}
                     keyboardType="number-pad"
@@ -642,11 +730,15 @@ export default function Login() {
                       down, when another tap can only fail the same way. */}
                   <ErrorNote
                     message={error ?? pin.error ?? ''}
+                    code={errorTag ?? undefined}
                     onRetry={
                       busy || secondsLeft > 0
                         ? undefined
                         : step === 'phone'
-                          ? () => handleSendOtp()
+                          ? // Retry what actually failed. This used to send an
+                            // OTP instead, so the one way out of a failed
+                            // number lookup was a code nobody had asked for.
+                            () => void handleContinue()
                           : otp.length === OTP_LENGTH
                             ? () => handleVerify(otp)
                             : () => handleSendOtp(true)

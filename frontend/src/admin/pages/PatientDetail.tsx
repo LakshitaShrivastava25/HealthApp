@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, Check, Eye, FileText, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, Eye, FileText, RotateCcw, ShieldCheck, Trash2 } from 'lucide-react';
 import Topbar from '../components/Topbar';
 import { Card, Badge, Button, EmptyState } from '../components/ui';
 import { adminApi } from '../lib/api';
@@ -12,8 +12,17 @@ import FileViewer from '@shared/components/FileViewer';
  * Replaces the two standalone review queues. Those listed every unconfirmed
  * document or policy on the platform with no sense of whose they were; this
  * reads them in the only context that makes them meaningful — the person
- * they belong to. Correcting and approving still happens here, through the
- * same endpoints the queues used.
+ * they belong to.
+ *
+ * Staff do not approve anything here. A document is the patient's own record
+ * and they confirm it themselves on their review screen; nothing waits on an
+ * admin. The one thing staff can do is take an upload down — a photo too
+ * blurred to read, someone else's report sent by mistake — and that never
+ * destroys it: the file is kept, the patient is told why it went, and
+ * Restore puts it back.
+ *
+ * Every upload is listed, removed ones and duplicate copies included. A wrong
+ * file you cannot see is one you cannot take down.
  *
  * The backend writes an audit entry when this page loads either list: opening
  * someone's medical records is a deliberate act, not a side effect.
@@ -27,25 +36,26 @@ type Patient = {
   created_at: string;
 };
 
-type Doc = {
+type Removable = {
   id: string;
-  title: string;
-  category: string;
   status: string;
-  structured_data: Record<string, unknown>;
   uploaded_at: string;
   file?: string | null;
   file_type?: string;
+  removed_at?: string | null;
+  removal_reason?: string;
+  removed_by_phone?: string | null;
 };
 
-type Policy = {
-  id: string;
+type Doc = Removable & {
+  title: string;
+  category: string;
+  duplicate_of?: string | null;
+};
+
+type Policy = Removable & {
   insurer: string;
   policy_number: string;
-  status: string;
-  uploaded_at: string;
-  file?: string | null;
-  file_type?: string;
 };
 
 const statusTone: Record<string, 'success' | 'warning' | 'danger' | 'neutral'> = {
@@ -56,12 +66,103 @@ const statusTone: Record<string, 'success' | 'warning' | 'danger' | 'neutral'> =
   processing: 'neutral',
 };
 
-function tone(status: string) {
-  return statusTone[status] ?? 'neutral';
+function shortDate(value?: string | null) {
+  return value ? new Date(value).toLocaleDateString() : '';
 }
 
-function shortDate(value: string) {
-  return value ? new Date(value).toLocaleDateString() : '';
+/**
+ * The panel that opens under a row: the original file, and either the reason
+ * it was taken down or the box to type one.
+ *
+ * Documents and policies differ only in their words, so they share this
+ * rather than keeping two copies of a destructive action in step by hand.
+ */
+function RemovalPanel({
+  item,
+  viewLabel,
+  viewTitle,
+  busy,
+  onView,
+  onRemove,
+  onRestore,
+}: {
+  item: Removable;
+  viewLabel: string;
+  viewTitle: string;
+  busy: boolean;
+  onView: (url: string, type: string | undefined, title: string) => void;
+  onRemove: (reason: string) => void;
+  onRestore: () => void;
+}) {
+  const [reason, setReason] = useState('');
+  const [error, setError] = useState('');
+
+  return (
+    <div className="mt-4 pt-4 border-t border-border">
+      {item.file && (
+        <button
+          onClick={() => onView(item.file as string, item.file_type, viewTitle)}
+          className="mb-3 inline-flex items-center gap-1.5 text-xs font-medium text-accent-ink hover:underline"
+        >
+          <Eye size={13} /> {viewLabel}
+        </button>
+      )}
+
+      {item.removed_at ? (
+        <>
+          <p className="text-xs text-ink-700">
+            <span className="font-semibold">Removed {shortDate(item.removed_at)}</span>
+            {item.removed_by_phone && <span className="text-ink-500"> by {item.removed_by_phone}</span>}
+          </p>
+          <p className="text-xs text-ink-500 mt-1 [overflow-wrap:anywhere]">
+            Reason shown to the patient: “{item.removal_reason}”
+          </p>
+          <Button variant="ghost" className="w-full mt-3" onClick={onRestore} disabled={busy}>
+            <RotateCcw size={15} />
+            {busy ? 'Restoring…' : 'Restore to the patient'}
+          </Button>
+        </>
+      ) : (
+        <>
+          <label className="text-xs text-ink-500 block mb-1">
+            Why is this being removed? The patient is shown exactly this.
+          </label>
+          <input
+            value={reason}
+            onChange={(e) => {
+              setReason(e.target.value);
+              setError('');
+            }}
+            maxLength={300}
+            placeholder="e.g. Photo is too blurred to read — please upload it again"
+            className="w-full text-sm px-3 py-2 rounded-lg border border-border outline-none focus:ring-2 focus:ring-accent/30"
+          />
+          {error && <p className="mt-1.5 text-xs text-danger">{error}</p>}
+          <Button
+            variant="danger"
+            className="w-full mt-3"
+            disabled={busy}
+            onClick={() => {
+              const text = reason.trim();
+              if (!text) {
+                // Shown in the panel rather than through alert(), which
+                // blocks the whole tab until it is dismissed.
+                setError('Type a reason first — the patient needs to know what to fix.');
+                return;
+              }
+              onRemove(text);
+            }}
+          >
+            <Trash2 size={15} />
+            {busy ? 'Removing…' : 'Remove from the patient'}
+          </Button>
+          <p className="mt-2 text-[11px] text-ink-300">
+            The file is kept and this can be undone. It stops showing in their locker.
+          </p>
+        </>
+      )}
+    </div>
+  );
 }
 
 export default function PatientDetail() {
@@ -70,18 +171,14 @@ export default function PatientDetail() {
   const [documents, setDocuments] = useState<Doc[]>([]);
   const [policies, setPolicies] = useState<Policy[]>([]);
   const [loadError, setLoadError] = useState('');
+  const [actionError, setActionError] = useState('');
 
   // Which row is expanded, and the file being previewed. Only one of each at
   // a time: two medical files open at once is never what was meant.
   const [openDocId, setOpenDocId] = useState<string | null>(null);
   const [openPolicyId, setOpenPolicyId] = useState<string | null>(null);
   const [viewingUrl, setViewingUrl] = useState<{ url: string; type?: string; title: string } | null>(null);
-
-  const [editText, setEditText] = useState('');
-  const [jsonError, setJsonError] = useState('');
-  const [insurer, setInsurer] = useState('');
-  const [policyNumber, setPolicyNumber] = useState('');
-  const [saving, setSaving] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (!id) return;
@@ -104,52 +201,27 @@ export default function PatientDetail() {
     load();
   }, [load]);
 
-  function openDoc(d: Doc) {
-    const next = openDocId === d.id ? null : d.id;
-    setOpenDocId(next);
-    setJsonError('');
-    if (next) setEditText(JSON.stringify(d.structured_data || {}, null, 2));
-  }
-
-  function openPolicy(p: Policy) {
-    const next = openPolicyId === p.id ? null : p.id;
-    setOpenPolicyId(next);
-    if (next) {
-      setInsurer(p.insurer || '');
-      setPolicyNumber(p.policy_number || '');
-    }
-  }
-
-  async function saveDocument(docId: string) {
-    let parsed: Record<string, unknown>;
+  /**
+   * Runs one removal or restore and reloads. Taking a document down also
+   * changes the timeline and medicines built from it, so the lists are
+   * refetched rather than patched in place from the response.
+   */
+  async function run(itemId: string, call: () => Promise<unknown>) {
+    setBusyId(itemId);
+    setActionError('');
     try {
-      parsed = JSON.parse(editText);
-    } catch {
-      // Shown in the panel rather than through alert(), which blocks the
-      // whole tab until it is dismissed.
-      setJsonError('That is not valid JSON — fix it before approving.');
-      return;
-    }
-    setSaving(true);
-    try {
-      await adminApi.approveDocument(docId, parsed);
+      await call();
       setOpenDocId(null);
-      await load();
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  async function savePolicy(policyId: string) {
-    setSaving(true);
-    try {
-      await adminApi.validatePolicy(policyId, { insurer, policy_number: policyNumber });
       setOpenPolicyId(null);
       await load();
+    } catch {
+      setActionError("That didn't go through. Nothing was changed — please try again.");
     } finally {
-      setSaving(false);
+      setBusyId(null);
     }
   }
+
+  const view = (url: string, type: string | undefined, title: string) => setViewingUrl({ url, type, title });
 
   return (
     <>
@@ -170,6 +242,7 @@ export default function PatientDetail() {
         </Link>
 
         {loadError && <p className="text-sm text-danger">{loadError}</p>}
+        {actionError && <p className="text-sm text-danger">{actionError}</p>}
 
         {/* -- Documents -------------------------------------------------- */}
         <section>
@@ -187,8 +260,11 @@ export default function PatientDetail() {
           ) : (
             <div className="space-y-2">
               {documents.map((d) => (
-                <Card key={d.id} className="p-4">
-                  <button onClick={() => openDoc(d)} className="w-full text-left">
+                <Card key={d.id} className={`p-4 ${d.removed_at ? 'opacity-60' : ''}`}>
+                  <button
+                    onClick={() => setOpenDocId(openDocId === d.id ? null : d.id)}
+                    className="w-full text-left"
+                  >
                     <div className="flex items-center justify-between gap-3">
                       <div className="min-w-0 [overflow-wrap:anywhere]">
                         <p className="text-sm font-semibold text-ink-900">{d.title || 'Untitled document'}</p>
@@ -197,37 +273,27 @@ export default function PatientDetail() {
                           <span className="text-ink-300"> · uploaded {shortDate(d.uploaded_at)}</span>
                         </p>
                       </div>
-                      <Badge tone={tone(d.status)}>{d.status.replace('_', ' ')}</Badge>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {d.duplicate_of && <Badge tone="neutral">copy</Badge>}
+                        {d.removed_at ? (
+                          <Badge tone="danger">removed</Badge>
+                        ) : (
+                          <Badge tone={statusTone[d.status] ?? 'neutral'}>{d.status.replace('_', ' ')}</Badge>
+                        )}
+                      </div>
                     </div>
                   </button>
 
                   {openDocId === d.id && (
-                    <div className="mt-4 pt-4 border-t border-border">
-                      {d.file && (
-                        <button
-                          onClick={() => setViewingUrl({ url: d.file as string, type: d.file_type, title: d.title })}
-                          className="mb-3 inline-flex items-center gap-1.5 text-xs font-medium text-accent-ink hover:underline"
-                        >
-                          <Eye size={13} /> View the original to compare
-                        </button>
-                      )}
-                      <label className="text-xs text-ink-500 block mb-1">Extracted details</label>
-                      <textarea
-                        value={editText}
-                        onChange={(e) => { setEditText(e.target.value); setJsonError(''); }}
-                        rows={12}
-                        className="w-full text-xs font-mono bg-surface rounded-lg p-3 outline-none border border-border focus:ring-2 focus:ring-accent/30"
-                      />
-                      {jsonError && <p className="mt-1.5 text-xs text-danger">{jsonError}</p>}
-                      <Button className="w-full mt-3" onClick={() => saveDocument(d.id)} disabled={saving}>
-                        <Check size={15} />
-                        {saving
-                          ? 'Saving...'
-                          : d.status === 'needs_review'
-                            ? 'Approve & Mark Processed'
-                            : 'Save corrections'}
-                      </Button>
-                    </div>
+                    <RemovalPanel
+                      item={d}
+                      viewLabel="View the original"
+                      viewTitle={d.title || 'Document'}
+                      busy={busyId === d.id}
+                      onView={view}
+                      onRemove={(reason) => run(d.id, () => adminApi.removeDocument(d.id, reason))}
+                      onRestore={() => run(d.id, () => adminApi.restoreDocument(d.id))}
+                    />
                   )}
                 </Card>
               ))}
@@ -251,8 +317,11 @@ export default function PatientDetail() {
           ) : (
             <div className="space-y-2">
               {policies.map((p) => (
-                <Card key={p.id} className="p-4">
-                  <button onClick={() => openPolicy(p)} className="w-full text-left">
+                <Card key={p.id} className={`p-4 ${p.removed_at ? 'opacity-60' : ''}`}>
+                  <button
+                    onClick={() => setOpenPolicyId(openPolicyId === p.id ? null : p.id)}
+                    className="w-full text-left"
+                  >
                     <div className="flex items-center justify-between gap-3">
                       <div className="min-w-0 [overflow-wrap:anywhere]">
                         <p className="text-sm font-semibold text-ink-900">{p.insurer || 'Unnamed insurer'}</p>
@@ -261,47 +330,26 @@ export default function PatientDetail() {
                           <span className="text-ink-300"> · uploaded {shortDate(p.uploaded_at)}</span>
                         </p>
                       </div>
-                      <Badge tone={tone(p.status)}>{p.status.replace('_', ' ')}</Badge>
+                      <div className="shrink-0">
+                        {p.removed_at ? (
+                          <Badge tone="danger">removed</Badge>
+                        ) : (
+                          <Badge tone={statusTone[p.status] ?? 'neutral'}>{p.status.replace('_', ' ')}</Badge>
+                        )}
+                      </div>
                     </div>
                   </button>
 
                   {openPolicyId === p.id && (
-                    <div className="mt-4 pt-4 border-t border-border">
-                      {p.file && (
-                        <button
-                          onClick={() =>
-                            setViewingUrl({
-                              url: p.file as string,
-                              type: p.file_type,
-                              title: p.insurer || 'Policy document',
-                            })
-                          }
-                          className="mb-3 inline-flex items-center gap-1.5 text-xs font-medium text-accent-ink hover:underline"
-                        >
-                          <Eye size={13} /> View the policy document
-                        </button>
-                      )}
-                      <label className="text-xs text-ink-500 block mb-1">Insurer</label>
-                      <input
-                        value={insurer}
-                        onChange={(e) => setInsurer(e.target.value)}
-                        className="w-full text-sm px-3 py-2 rounded-lg border border-border outline-none mb-3"
-                      />
-                      <label className="text-xs text-ink-500 block mb-1">Policy Number</label>
-                      <input
-                        value={policyNumber}
-                        onChange={(e) => setPolicyNumber(e.target.value)}
-                        className="w-full text-sm px-3 py-2 rounded-lg border border-border outline-none mb-3"
-                      />
-                      <Button className="w-full" onClick={() => savePolicy(p.id)} disabled={saving}>
-                        <Check size={15} />
-                        {saving
-                          ? 'Saving...'
-                          : p.status === 'needs_review'
-                            ? 'Validate Policy'
-                            : 'Save corrections'}
-                      </Button>
-                    </div>
+                    <RemovalPanel
+                      item={p}
+                      viewLabel="View the policy document"
+                      viewTitle={p.insurer || 'Policy document'}
+                      busy={busyId === p.id}
+                      onView={view}
+                      onRemove={(reason) => run(p.id, () => adminApi.removePolicy(p.id, reason))}
+                      onRestore={() => run(p.id, () => adminApi.restorePolicy(p.id))}
+                    />
                   )}
                 </Card>
               ))}

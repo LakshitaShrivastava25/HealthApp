@@ -92,6 +92,12 @@ class DocumentViewSet(ActionThrottleMixin, viewsets.ModelViewSet):
             # A verified copy is shown under its original, not as a second
             # entry in the locker. It stays reachable by id.
             qs = qs.filter(duplicate_of__isnull=True)
+        if self.action == 'list':
+            # An upload an admin removed (wrong file, unreadable photo) is
+            # out of the locker. ?removed=1 asks for exactly those instead,
+            # which is how the person is told it went and why.
+            wants_removed = self.request.query_params.get('removed') in ('1', 'true')
+            qs = qs.filter(removed_at__isnull=not wants_removed)
         return qs.select_related('possible_duplicate_of').prefetch_related('copies', 'uploads')
 
     def create(self, request, *args, **kwargs):

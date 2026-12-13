@@ -2,7 +2,7 @@ import re
 
 from django.db.models import Q
 from django.utils import timezone
-from rest_framework import viewsets
+from rest_framework import status as http_status, viewsets
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -10,6 +10,7 @@ from rest_framework.views import APIView
 
 from accounts.models import Account
 from doctors.models import Doctor
+from documents.derived import rebuild_derived_records
 from documents.models import Document
 from family.models import Profile
 from insurance.models import InsurancePolicy
@@ -21,6 +22,15 @@ from .serializers import (
     AdminDocumentSerializer, AdminInsurancePolicySerializer,
     AdminPatientProfileSerializer, AuditLogSerializer,
 )
+
+
+# A removal is shown to the patient, so it has to say something. Capped to
+# the column width here rather than letting the database truncate it.
+REMOVAL_REASON_MAX = 300
+
+
+def _removal_reason(request):
+    return (request.data.get('reason') or '').strip()[:REMOVAL_REASON_MAX]
 
 
 class DashboardSummaryView(APIView):
@@ -36,10 +46,52 @@ class DashboardSummaryView(APIView):
 
 
 class AdminDocumentViewSet(AuditLogMixin, viewsets.ModelViewSet):
+    """
+    One patient's uploads, reached from their page in the Admin Portal.
+
+    What staff can do to a document here is take it down — a photo too
+    blurred to read, someone else's report sent by mistake, a page of the
+    wrong document. Taking it down never destroys anything: the row and
+    the file stay, the patient stops seeing it and is told why, and
+    restore/ puts it back. Nothing in this portal deletes an upload.
+    """
     serializer_class = AdminDocumentSerializer
     permission_classes = [IsOCRReviewer]
     audit_target_type = 'document'
-    http_method_names = ['get', 'patch']
+    # PATCH stays for the mobile admin app, which still corrects extracted
+    # details and approves. The web portal no longer does either.
+    http_method_names = ['get', 'patch', 'post']
+
+    @action(detail=True, methods=['post'])
+    def remove(self, request, pk=None):
+        """POST /api/admin/documents/<id>/remove/ {reason} — take it down."""
+        document = self.get_object()
+        reason = _removal_reason(request)
+        if not reason:
+            return Response(
+                {'detail': 'Say why this is being removed — the patient is shown it.'},
+                status=http_status.HTTP_400_BAD_REQUEST,
+            )
+        document.removed_at = timezone.now()
+        document.removed_by = request.user
+        document.removal_reason = reason
+        document.save(update_fields=['removed_at', 'removed_by', 'removal_reason'])
+        # What it put on the timeline and in the medicines list goes with it.
+        rebuild_derived_records(document)
+        self._log(request, 'remove_document', document, {'reason': reason})
+        return Response(self.get_serializer(document).data)
+
+    @action(detail=True, methods=['post'])
+    def restore(self, request, pk=None):
+        """POST /api/admin/documents/<id>/restore/ — undo a removal."""
+        document = self.get_object()
+        document.removed_at = None
+        document.removed_by = None
+        document.removal_reason = ''
+        document.save(update_fields=['removed_at', 'removed_by', 'removal_reason'])
+        rebuild_derived_records(document)
+        self._log(request, 'restore_document', document)
+        return Response(self.get_serializer(document).data)
 
     def get_queryset(self):
         qs = Document.objects.all()
@@ -54,10 +106,41 @@ class AdminDocumentViewSet(AuditLogMixin, viewsets.ModelViewSet):
 
 
 class AdminInsurancePolicyViewSet(AuditLogMixin, viewsets.ModelViewSet):
+    """One patient's policies. Same removal rules as documents above."""
+
     serializer_class = AdminInsurancePolicySerializer
     permission_classes = [IsClaimsOps]
     audit_target_type = 'insurance_policy'
-    http_method_names = ['get', 'patch']
+    # PATCH stays for the mobile admin app; the web portal no longer validates.
+    http_method_names = ['get', 'patch', 'post']
+
+    @action(detail=True, methods=['post'])
+    def remove(self, request, pk=None):
+        """POST /api/admin/insurance-policies/<id>/remove/ {reason}."""
+        policy = self.get_object()
+        reason = _removal_reason(request)
+        if not reason:
+            return Response(
+                {'detail': 'Say why this is being removed — the patient is shown it.'},
+                status=http_status.HTTP_400_BAD_REQUEST,
+            )
+        policy.removed_at = timezone.now()
+        policy.removed_by = request.user
+        policy.removal_reason = reason
+        policy.save(update_fields=['removed_at', 'removed_by', 'removal_reason'])
+        self._log(request, 'remove_insurance_policy', policy, {'reason': reason})
+        return Response(self.get_serializer(policy).data)
+
+    @action(detail=True, methods=['post'])
+    def restore(self, request, pk=None):
+        """POST /api/admin/insurance-policies/<id>/restore/ — undo a removal."""
+        policy = self.get_object()
+        policy.removed_at = None
+        policy.removed_by = None
+        policy.removal_reason = ''
+        policy.save(update_fields=['removed_at', 'removed_by', 'removal_reason'])
+        self._log(request, 'restore_insurance_policy', policy)
+        return Response(self.get_serializer(policy).data)
 
     def get_queryset(self):
         qs = InsurancePolicy.objects.all()
@@ -206,24 +289,26 @@ class AdminPatientProfileViewSet(AuditLogMixin, viewsets.ReadOnlyModelViewSet):
         GET /api/admin/patients/{id}/documents/ — what this patient has
         uploaded, newest first.
 
+        Everything they have sent is here: copies of a document they
+        uploaded twice, and uploads staff have already taken down. Those
+        are marked rather than hidden, because this screen exists to spot
+        the wrong file, and a wrong file you cannot see is one you cannot
+        take down — or put back.
+
         Opening someone's medical records is a deliberate act, so it is
-        written to the audit log like the approvals are, even though it
-        changes nothing. Verified copies are left out: they are shown under
-        their original in the patient's own locker and would otherwise read
-        as separate uploads here.
+        written to the audit log even though it changes nothing.
         """
         profile = self.get_object()
         self._log(request, 'view_patient_documents', profile)
-        documents = Document.objects.filter(
-            profile=profile, duplicate_of__isnull=True
-        ).order_by('-uploaded_at')
+        documents = Document.objects.filter(profile=profile).order_by('-uploaded_at')
         return Response(AdminDocumentSerializer(documents, many=True).data)
 
     @action(detail=True, methods=['get'])
     def insurance(self, request, pk=None):
         """
         GET /api/admin/patients/{id}/insurance/ — this patient's policies,
-        newest first. Audited for the same reason as documents() above.
+        newest first, removed ones included and marked. Audited for the
+        same reason as documents() above.
         """
         profile = self.get_object()
         self._log(request, 'view_patient_insurance', profile)

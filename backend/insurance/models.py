@@ -42,6 +42,16 @@ class InsurancePolicy(models.Model):
     # see insurance/processing.py.
     processing_started_at = models.DateTimeField(null=True, blank=True)
 
+    # Removed by an admin: a wrong, unreadable or misfiled upload. The row
+    # and the stored file are both kept — this hides it from the patient and
+    # from everything derived from it, and an admin can put it back. Nothing
+    # in the app destroys an upload.
+    removed_at = models.DateTimeField(null=True, blank=True)
+    removed_by = models.ForeignKey(
+        'accounts.Account', null=True, blank=True, on_delete=models.SET_NULL, related_name='+'
+    )
+    removal_reason = models.CharField(max_length=300, blank=True)
+
     def __str__(self):
         return f"{self.insurer or 'Policy'} â€” {self.profile.full_name}"
 

@@ -162,12 +162,16 @@ export const authApi = {
 export const adminApi = {
   dashboardSummary: () => api.get('/admin/dashboard/summary/'),
 
-  // Correcting the extracted details and approving. Reached from a patient's
-  // own page — there is no standalone review queue any more.
-  approveDocument: (id: string, structured_data: Record<string, unknown>) =>
-    api.patch(`/admin/documents/${id}/`, { structured_data }),
-  validatePolicy: (id: string, data: Record<string, unknown>) =>
-    api.patch(`/admin/insurance-policies/${id}/`, data),
+  // Taking an upload down, and putting it back. Staff do not approve
+  // anything: a patient confirms their own records, and removal is the only
+  // write this portal makes to them. Neither call destroys the file — the
+  // row and the file are kept, and restore undoes it.
+  removeDocument: (id: string, reason: string) =>
+    api.post(`/admin/documents/${id}/remove/`, { reason }),
+  restoreDocument: (id: string) => api.post(`/admin/documents/${id}/restore/`),
+  removePolicy: (id: string, reason: string) =>
+    api.post(`/admin/insurance-policies/${id}/remove/`, { reason }),
+  restorePolicy: (id: string) => api.post(`/admin/insurance-policies/${id}/restore/`),
 
   // status: 'review' (pending + under review + register unreachable), a
   // single status, or '' for everyone. Paginated, 20 a page.

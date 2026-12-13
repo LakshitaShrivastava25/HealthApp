@@ -20,11 +20,14 @@ class DocumentSerializer(serializers.ModelSerializer):
             'original_filename', 'file_size', 'original_file_size',
             'duplicate_of', 'duplicate_kind',
             'possible_duplicate', 'copies', 'upload_history',
+            'removed_at', 'removal_reason',
         ]
         read_only_fields = [
             'id', 'status', 'structured_data', 'uploaded_at', 'processed_at',
             'original_filename', 'file_size', 'original_file_size',
             'duplicate_of', 'duplicate_kind',
+            # Only an admin sets these, through the Admin Portal.
+            'removed_at', 'removal_reason',
         ]
         # PDFs and photos only, checked by content (documents/validators.py).
         extra_kwargs = {'file': {'validators': [validate_upload]}}

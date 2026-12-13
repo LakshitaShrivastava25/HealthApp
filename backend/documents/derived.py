@@ -52,6 +52,12 @@ def rebuild_derived_records(document):
     A document that is a copy of another (duplicate_of) contributes
     nothing: the original already put its events and medicines on record,
     and a second set would be exactly the duplication this prevents.
+
+    A document an admin has removed contributes nothing for the same
+    reason, by the same path: it was the wrong file, so nothing it seemed
+    to say should stand on the timeline or in the medicines list. Calling
+    this after a removal is what takes those back down, and calling it
+    after a restore is what puts them back.
     """
     from documents.models import TimelineEvent
     from medicines.consolidation import rebuild_profile_medications, replace_document_occurrences
@@ -60,7 +66,7 @@ def rebuild_derived_records(document):
 
     TimelineEvent.objects.filter(source_document=document).delete()
 
-    if document.duplicate_of_id:
+    if document.duplicate_of_id or document.removed_at:
         replace_document_occurrences(document)  # clears any it had
         rebuild_profile_medications(document.profile)
         return 0, 0

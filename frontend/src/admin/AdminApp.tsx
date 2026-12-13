@@ -7,10 +7,9 @@ import { signedInPortal } from '@shared/session/portalLock';
 import { lazyPage } from '@shared/lazyPage';
 
 const Overview = lazyPage('admin', () => import('./pages/Overview'));
-const DocumentReview = lazyPage('admin', () => import('./pages/DocumentReview'));
-const InsurancePolicyReview = lazyPage('admin', () => import('./pages/InsurancePolicyReview'));
 const DoctorVerification = lazyPage('admin', () => import('./pages/DoctorVerification'));
 const Patients = lazyPage('admin', () => import('./pages/Patients'));
+const PatientDetail = lazyPage('admin', () => import('./pages/PatientDetail'));
 const Accounts = lazyPage('admin', () => import('./pages/Accounts'));
 const AuditLog = lazyPage('admin', () => import('./pages/AuditLog'));
 const OtpSettings = lazyPage('admin', () => import('./pages/OtpSettings'));
@@ -54,10 +53,14 @@ export default function adminRoutes() {
         }
       >
         <Route index element={<Overview />} />
-        <Route path="documents" element={<DocumentReview />} />
-        <Route path="insurance-policies" element={<InsurancePolicyReview />} />
+        {/* Documents and policies are reviewed on the patient they belong to
+            now, not in their own queues. Old links land there rather than on
+            the catch-all, so a bookmark still reaches something useful. */}
+        <Route path="documents" element={<Navigate to="/admin/patients" replace />} />
+        <Route path="insurance-policies" element={<Navigate to="/admin/patients" replace />} />
         <Route path="doctor-verification" element={<DoctorVerification />} />
         <Route path="patients" element={<Patients />} />
+        <Route path="patients/:id" element={<PatientDetail />} />
         <Route path="accounts" element={<Accounts />} />
         <Route path="audit-log" element={<AuditLog />} />
         <Route path="otp-settings" element={<OtpSettings />} />

@@ -36,10 +36,13 @@ export default function Overview() {
     adminApi.dashboardSummary().then((r) => setSummary(r.data));
   }, []);
 
+  // The two review counts no longer have a queue to open: documents and
+  // policies are read on the patient who uploaded them. They stay here as
+  // figures, without a link that would promise a screen that is not there.
   const tiles = [
-    { label: 'Total Patients', value: summary?.total_users, icon: Users, href: '/admin/accounts', tone: 'purple' as const },
-    { label: 'Documents Needing Review', value: summary?.documents_needing_review, icon: FileText, href: '/admin/documents', tone: 'teal' as const },
-    { label: 'Policies Needing Review', value: summary?.policies_needing_review, icon: ShieldCheck, href: '/admin/insurance-policies', tone: 'warning' as const },
+    { label: 'Total Patients', value: summary?.total_users, icon: Users, href: '/admin/patients', tone: 'purple' as const },
+    { label: 'Documents Needing Review', value: summary?.documents_needing_review, icon: FileText, href: null, tone: 'teal' as const },
+    { label: 'Policies Needing Review', value: summary?.policies_needing_review, icon: ShieldCheck, href: null, tone: 'warning' as const },
     { label: 'Doctors Awaiting Verification', value: summary?.doctor_verification_queue, icon: Stethoscope, href: '/admin/doctor-verification', tone: 'danger' as const },
   ];
 
@@ -75,14 +78,19 @@ export default function Overview() {
             return (
               <Card
                 key={t.label}
-                className={`p-4 sm:p-5 cursor-pointer transition-all hover:shadow-lg hover:-translate-y-0.5 hover:ring-2 ${tone.ring} group`}
-                onClick={() => navigate(t.href)}
+                className={`p-4 sm:p-5 transition-all group ${
+                  t.href ? `cursor-pointer hover:shadow-lg hover:-translate-y-0.5 hover:ring-2 ${tone.ring}` : ''
+                }`}
+                interactive={!!t.href}
+                onClick={t.href ? () => navigate(t.href as string) : undefined}
               >
                 <div className="flex items-start justify-between">
                   <div className={`w-11 h-11 rounded-xl ${tone.bg} ${tone.text} flex items-center justify-center mb-3`}>
                     <t.icon size={20} />
                   </div>
-                  <ArrowRight size={15} className="text-ink-300 group-hover:text-ink-500 group-hover:translate-x-0.5 transition-all mt-1" />
+                  {t.href && (
+                    <ArrowRight size={15} className="text-ink-300 group-hover:text-ink-500 group-hover:translate-x-0.5 transition-all mt-1" />
+                  )}
                 </div>
                 <p className="text-2xl sm:text-3xl font-bold text-ink-900">{t.value ?? '—'}</p>
                 <p className="text-xs text-ink-500 mt-1 font-medium">{t.label}</p>

@@ -162,11 +162,10 @@ export const authApi = {
 export const adminApi = {
   dashboardSummary: () => api.get('/admin/dashboard/summary/'),
 
-  documents: (status?: string) => api.get('/admin/documents/', { params: { status } }),
+  // Correcting the extracted details and approving. Reached from a patient's
+  // own page — there is no standalone review queue any more.
   approveDocument: (id: string, structured_data: Record<string, unknown>) =>
     api.patch(`/admin/documents/${id}/`, { structured_data }),
-
-  policies: (status?: string) => api.get('/admin/insurance-policies/', { params: { status } }),
   validatePolicy: (id: string, data: Record<string, unknown>) =>
     api.patch(`/admin/insurance-policies/${id}/`, data),
 
@@ -184,6 +183,11 @@ export const adminApi = {
   // Patient PROFILES (family members), distinct from accounts() below which
   // lists login records. Staff-only directory endpoint.
   patients: (search?: string) => api.get('/admin/patients/', { params: { search } }),
+  patient: (id: string) => api.get(`/admin/patients/${id}/`),
+  // What one patient has uploaded. Both are written to the audit log by the
+  // backend, since they open someone's medical records.
+  patientDocuments: (id: string) => api.get(`/admin/patients/${id}/documents/`),
+  patientInsurance: (id: string) => api.get(`/admin/patients/${id}/insurance/`),
 
   accounts: (search?: string) => api.get('/admin/accounts/', { params: { search } }),
   deactivateAccount: (id: string) => api.post(`/admin/accounts/${id}/deactivate/`),

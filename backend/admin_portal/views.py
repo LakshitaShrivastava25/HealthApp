@@ -173,7 +173,7 @@ class AdminAccountViewSet(AuditLogMixin, viewsets.ModelViewSet):
         return Response(AdminAccountSerializer(account).data)
 
 
-class AdminPatientProfileViewSet(viewsets.ReadOnlyModelViewSet):
+class AdminPatientProfileViewSet(AuditLogMixin, viewsets.ReadOnlyModelViewSet):
     """
     /api/admin/patients/ — every registered patient profile, for staff.
 
@@ -189,6 +189,7 @@ class AdminPatientProfileViewSet(viewsets.ReadOnlyModelViewSet):
     """
     serializer_class = AdminPatientProfileSerializer
     permission_classes = [IsStaffAdmin]
+    audit_target_type = 'patient_profile'
 
     def get_queryset(self):
         qs = Profile.objects.select_related('account').all()
@@ -198,6 +199,36 @@ class AdminPatientProfileViewSet(viewsets.ReadOnlyModelViewSet):
                 Q(full_name__icontains=search) | Q(account__phone_number__icontains=search)
             )
         return qs.order_by('-created_at')
+
+    @action(detail=True, methods=['get'])
+    def documents(self, request, pk=None):
+        """
+        GET /api/admin/patients/{id}/documents/ — what this patient has
+        uploaded, newest first.
+
+        Opening someone's medical records is a deliberate act, so it is
+        written to the audit log like the approvals are, even though it
+        changes nothing. Verified copies are left out: they are shown under
+        their original in the patient's own locker and would otherwise read
+        as separate uploads here.
+        """
+        profile = self.get_object()
+        self._log(request, 'view_patient_documents', profile)
+        documents = Document.objects.filter(
+            profile=profile, duplicate_of__isnull=True
+        ).order_by('-uploaded_at')
+        return Response(AdminDocumentSerializer(documents, many=True).data)
+
+    @action(detail=True, methods=['get'])
+    def insurance(self, request, pk=None):
+        """
+        GET /api/admin/patients/{id}/insurance/ — this patient's policies,
+        newest first. Audited for the same reason as documents() above.
+        """
+        profile = self.get_object()
+        self._log(request, 'view_patient_insurance', profile)
+        policies = InsurancePolicy.objects.filter(profile=profile).order_by('-uploaded_at')
+        return Response(AdminInsurancePolicySerializer(policies, many=True).data)
 
 
 class AuditLogViewSet(viewsets.ReadOnlyModelViewSet):

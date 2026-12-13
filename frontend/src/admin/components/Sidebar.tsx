@@ -1,8 +1,6 @@
 import { NavLink } from 'react-router-dom';
 import {
   LayoutDashboard,
-  FileText,
-  ShieldCheck,
   Stethoscope,
   Users,
   UserRound,
@@ -14,10 +12,10 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useLogoutConfirm } from '@shared/hooks/useLogoutConfirm';
 
+// Documents and insurance are no longer queues of their own: they are read
+// on the patient who uploaded them, under Patients.
 const navItems = [
   { to: '/admin', label: 'Overview', icon: LayoutDashboard },
-  { to: '/admin/documents', label: 'Document Review', icon: FileText },
-  { to: '/admin/insurance-policies', label: 'Insurance Policies', icon: ShieldCheck },
   { to: '/admin/doctor-verification', label: 'Doctors', icon: Stethoscope },
   { to: '/admin/patients', label: 'Patients', icon: UserRound },
   { to: '/admin/accounts', label: 'Users & Accounts', icon: Users },

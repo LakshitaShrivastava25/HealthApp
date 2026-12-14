@@ -103,7 +103,9 @@ def find_content_match(document):
         return None
 
     candidates = (
-        Document.objects.filter(profile_id=document.profile_id, duplicate_of__isnull=True)
+        Document.objects.filter(
+            profile_id=document.profile_id, duplicate_of__isnull=True, removed_at__isnull=True
+        )
         .exclude(pk=document.pk)
         .only('id', 'title', 'uploaded_at', 'page_fingerprints', 'raw_ocr_text')
         .order_by('uploaded_at')
@@ -129,13 +131,23 @@ def find_content_match(document):
 
 
 def find_exact_original(profile_id, sha256):
-    """The original document on this profile with exactly these bytes, or None."""
+    """
+    The original document on this profile with exactly these bytes, or None.
+
+    Removed uploads are not candidates. An admin removes a file precisely so
+    the person will send a better one, and the usual case is that they send
+    the same bytes again from a different angle or a fresh scan. Matching
+    the removed copy would answer "already in your locker" and store
+    nothing, leaving them with no document and no way to tell why.
+    """
     from .models import Document
 
     if not sha256:
         return None
     match = (
-        Document.objects.filter(profile_id=profile_id, file_sha256=sha256)
+        Document.objects.filter(
+            profile_id=profile_id, file_sha256=sha256, removed_at__isnull=True
+        )
         .select_related('duplicate_of')
         .order_by('uploaded_at')
         .first()

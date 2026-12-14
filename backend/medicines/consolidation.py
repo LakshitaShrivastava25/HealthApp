@@ -415,7 +415,7 @@ def _ensure_document_occurrences(profile):
     from documents.models import Document
 
     missing = (
-        Document.objects.filter(profile=profile, duplicate_of__isnull=True)
+        Document.objects.filter(profile=profile, duplicate_of__isnull=True, removed_at__isnull=True)
         .annotate(lines=Count('medication_occurrences'))
         .filter(lines=0)
     )

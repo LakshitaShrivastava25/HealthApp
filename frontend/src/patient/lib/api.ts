@@ -74,6 +74,10 @@ export const familyApi = {
 export const documentsApi = {
   list: (profileId: string, category?: string) =>
     api.get('/documents/', { params: { profile_id: profileId, category } }),
+  // Uploads our team took down. They are not in the locker any more; this is
+  // how the person is told one went, and what to fix before sending it again.
+  listRemoved: (profileId: string) =>
+    api.get('/documents/', { params: { profile_id: profileId, removed: 1 } }),
   get: (id: string) => api.get(`/documents/${id}/`),
   upload: (profileId: string, file: File, category: string, onProgress?: (pct: number) => void) => {
     const form = new FormData();
@@ -122,6 +126,9 @@ export const timelineApi = {
 
 export const insuranceApi = {
   list: (profileId: string) => api.get('/insurance/', { params: { profile_id: profileId } }),
+  // Policies our team took down — see documentsApi.listRemoved.
+  listRemoved: (profileId: string) =>
+    api.get('/insurance/', { params: { profile_id: profileId, removed: 1 } }),
   upload: (profileId: string, file: File, onProgress?: (pct: number) => void) => {
     const form = new FormData();
     form.append('profile', profileId);

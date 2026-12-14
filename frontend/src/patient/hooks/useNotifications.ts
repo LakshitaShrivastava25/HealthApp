@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 
-import { documentsApi, doctorAccessApi } from '../lib/api';
+import { documentsApi, doctorAccessApi, insuranceApi } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { useCachedState } from '@shared/hooks/useCachedState';
 
 export type Notification = { id: string; text: string; tone: 'warning' | 'info' };
 
-type Doc = { id: string; title: string; status: string };
+type Doc = { id: string; title: string; status: string; removal_reason?: string };
+type RemovedPolicy = { id: string; insurer: string; removal_reason?: string };
 type Grant = {
   id: string;
   status: string;
@@ -17,7 +18,14 @@ type Grant = {
 /**
  * The notifications behind the header bell, derived from real records rather
  * than a notifications table: documents waiting on the person, documents
- * still being read, and doctors asking for access.
+ * still being read, doctors asking for access, and anything our team has
+ * taken down.
+ *
+ * A removal is the one notification about something the person cannot see
+ * any more — the upload is out of their locker — so the bell is the only
+ * place they would learn of it. It carries the reason staff typed, because
+ * "your document was removed" without a reason just means re-uploading the
+ * same unreadable photo.
  *
  * This lives in a hook because the bell moved out of the Dashboard and into
  * Topbar, which every patient screen renders — the bell used to appear on
@@ -63,11 +71,32 @@ export default function useNotifications(): Notification[] {
         .listForProfile(profileId)
         .then((r) => (r.data.results ?? r.data) as Grant[])
         .catch(() => [] as Grant[]),
-    ]).then(([documents, grants]) => {
+      documentsApi
+        .listRemoved(profileId)
+        .then((r) => (r.data.results ?? r.data) as Doc[])
+        .catch(() => [] as Doc[]),
+      insuranceApi
+        .listRemoved(profileId)
+        .then((r) => (r.data.results ?? r.data) as RemovedPolicy[])
+        .catch(() => [] as RemovedPolicy[]),
+    ]).then(([documents, grants, removedDocuments, removedPolicies]) => {
       // A late response for a profile the person has already switched away
       // from would otherwise show the previous person's notifications.
       if (cancelled) return;
       setNotifications([
+        // First: the person has to do something about these.
+        ...removedDocuments.map((d) => ({
+          id: `removed-doc-${d.id}`,
+          text: `"${d.title}" was removed by our team${d.removal_reason ? ` — ${d.removal_reason}` : ''}`,
+          tone: 'warning' as const,
+        })),
+        ...removedPolicies.map((p) => ({
+          id: `removed-policy-${p.id}`,
+          text: `Your ${p.insurer || 'insurance'} policy was removed by our team${
+            p.removal_reason ? ` — ${p.removal_reason}` : ''
+          }`,
+          tone: 'warning' as const,
+        })),
         ...documents
           .filter((d) => d.status === 'needs_review')
           .map((d) => ({ id: `doc-${d.id}`, text: `"${d.title}" needs your review`, tone: 'warning' as const })),

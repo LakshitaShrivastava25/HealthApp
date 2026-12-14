@@ -33,6 +33,11 @@ class InsurancePolicyViewSet(ActionThrottleMixin, viewsets.ModelViewSet):
         profile_id = profile_id_param(self.request)
         if profile_id:
             qs = qs.filter(profile_id=profile_id)
+        if self.action == 'list':
+            # A policy an admin removed is out of the list. ?removed=1 asks
+            # for those instead, so the person can be told it went and why.
+            wants_removed = self.request.query_params.get('removed') in ('1', 'true')
+            qs = qs.filter(removed_at__isnull=not wants_removed)
         return qs
 
     def perform_update(self, serializer):

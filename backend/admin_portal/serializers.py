@@ -14,22 +14,26 @@ from .models import AuditLog
 class AdminDocumentSerializer(serializers.ModelSerializer):
     # The source file, so a reviewer can compare what was read against it.
     file_type = FileKindField(source='file')
+    removed_by_phone = serializers.CharField(source='removed_by.phone_number', read_only=True, default=None)
 
     class Meta:
         model = Document
         fields = ['id', 'profile', 'title', 'category', 'status', 'raw_ocr_text', 'structured_data', 'uploaded_at',
-                  'file', 'file_type']
-        read_only_fields = ['id', 'profile', 'title', 'category', 'raw_ocr_text', 'uploaded_at', 'file']
+                  'file', 'file_type', 'duplicate_of', 'removed_at', 'removal_reason', 'removed_by_phone']
+        read_only_fields = ['id', 'profile', 'title', 'category', 'raw_ocr_text', 'uploaded_at', 'file',
+                            'duplicate_of', 'removed_at', 'removal_reason']
 
 
 class AdminInsurancePolicySerializer(serializers.ModelSerializer):
     file_type = FileKindField(source='file')
+    removed_by_phone = serializers.CharField(source='removed_by.phone_number', read_only=True, default=None)
 
     class Meta:
         model = InsurancePolicy
         fields = ['id', 'profile', 'insurer', 'policy_number', 'status', 'raw_text', 'structured_data', 'uploaded_at',
-                  'file', 'file_type']
-        read_only_fields = ['id', 'profile', 'raw_text', 'uploaded_at', 'file']
+                  'file', 'file_type', 'removed_at', 'removal_reason', 'removed_by_phone']
+        read_only_fields = ['id', 'profile', 'raw_text', 'uploaded_at', 'file',
+                            'removed_at', 'removal_reason']
 
 
 class AdminDoctorVerificationSerializer(serializers.ModelSerializer):

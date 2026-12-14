@@ -61,7 +61,7 @@ class Command(BaseCommand):
         # No lower bound on purpose: an already-overdue premium is more
         # urgent than an upcoming one, not less, so it keeps notifying.
         policies = InsurancePolicy.objects.filter(
-            premium_due_date__isnull=False, premium_due_date__lte=cutoff
+            premium_due_date__isnull=False, premium_due_date__lte=cutoff, removed_at__isnull=True
         ).select_related('profile')
 
         created = 0
@@ -228,7 +228,9 @@ class Command(BaseCommand):
                         created += 1
 
                 # No documents uploaded
-                has_docs = Document.objects.filter(profile=self_profile).exists()
+                has_docs = Document.objects.filter(
+                    profile=self_profile, removed_at__isnull=True
+                ).exists()
                 if not has_docs:
                     already = Notification.objects.filter(
                         profile=self_profile,

@@ -182,10 +182,31 @@ export function Loading({ label }: { label?: string }) {
  * and an unreachable server look identical otherwise, and only one of them
  * is the person's fault to fix.
  */
-export function ErrorNote({ message, onRetry }: { message: string; onRetry?: () => void }) {
+/**
+ * `code` is a short technical tag — "ERR_NETWORK · check-number". It exists
+ * so a screenshot of a failure is diagnosable: this app has no crash
+ * reporting, and an App Review rejection once cost a release because the
+ * message alone could not distinguish a dead connection from a 500. Pass only
+ * an error code, a request name and an HTTP status; never a URL, a phone
+ * number or a token.
+ */
+export function ErrorNote({
+  message,
+  onRetry,
+  code,
+}: {
+  message: string;
+  onRetry?: () => void;
+  code?: string;
+}) {
   return (
     <Card style={{ borderColor: colors.danger, backgroundColor: colors.dangerBg }}>
       <Text style={[typeScale.body, { color: colors.danger }]}>{message}</Text>
+      {!!code && (
+        <Text style={[typeScale.caption, { color: colors.danger, opacity: 0.65, marginTop: 2 }]}>
+          {code}
+        </Text>
+      )}
       {!!onRetry && (
         <Pressable onPress={onRetry} style={{ marginTop: spacing.sm }}>
           <Text style={styles.retryText}>Try again</Text>

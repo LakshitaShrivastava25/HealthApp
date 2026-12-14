@@ -2,7 +2,7 @@
   "expo": {
     "name": "CuraPath",
     "slug": "healthnow-mobile",
-    "version": "1.0.14",
+    "version": "1.0.15",
     "orientation": "portrait",
     "scheme": "healthnow",
     "userInterfaceStyle": "light",

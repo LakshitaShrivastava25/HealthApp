@@ -162,13 +162,16 @@ export const authApi = {
 export const adminApi = {
   dashboardSummary: () => api.get('/admin/dashboard/summary/'),
 
-  documents: (status?: string) => api.get('/admin/documents/', { params: { status } }),
-  approveDocument: (id: string, structured_data: Record<string, unknown>) =>
-    api.patch(`/admin/documents/${id}/`, { structured_data }),
-
-  policies: (status?: string) => api.get('/admin/insurance-policies/', { params: { status } }),
-  validatePolicy: (id: string, data: Record<string, unknown>) =>
-    api.patch(`/admin/insurance-policies/${id}/`, data),
+  // Taking an upload down, and putting it back. Staff do not approve
+  // anything: a patient confirms their own records, and removal is the only
+  // write this portal makes to them. Neither call destroys the file — the
+  // row and the file are kept, and restore undoes it.
+  removeDocument: (id: string, reason: string) =>
+    api.post(`/admin/documents/${id}/remove/`, { reason }),
+  restoreDocument: (id: string) => api.post(`/admin/documents/${id}/restore/`),
+  removePolicy: (id: string, reason: string) =>
+    api.post(`/admin/insurance-policies/${id}/remove/`, { reason }),
+  restorePolicy: (id: string) => api.post(`/admin/insurance-policies/${id}/restore/`),
 
   // status: 'review' (pending + under review + register unreachable), a
   // single status, or '' for everyone. Paginated, 20 a page.
@@ -184,6 +187,11 @@ export const adminApi = {
   // Patient PROFILES (family members), distinct from accounts() below which
   // lists login records. Staff-only directory endpoint.
   patients: (search?: string) => api.get('/admin/patients/', { params: { search } }),
+  patient: (id: string) => api.get(`/admin/patients/${id}/`),
+  // What one patient has uploaded. Both are written to the audit log by the
+  // backend, since they open someone's medical records.
+  patientDocuments: (id: string) => api.get(`/admin/patients/${id}/documents/`),
+  patientInsurance: (id: string) => api.get(`/admin/patients/${id}/insurance/`),
 
   accounts: (search?: string) => api.get('/admin/accounts/', { params: { search } }),
   deactivateAccount: (id: string) => api.post(`/admin/accounts/${id}/deactivate/`),

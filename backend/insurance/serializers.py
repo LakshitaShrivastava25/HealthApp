@@ -42,8 +42,12 @@ class InsurancePolicySerializer(serializers.ModelSerializer):
             'coverage_start', 'coverage_end',
             'room_rent_limit', 'co_payment_percent', 'structured_data',
             'exclusions', 'waiting_periods', 'sub_limits', 'uploaded_at',
+            'removed_at', 'removal_reason',
         ]
-        read_only_fields = ['id', 'status', 'structured_data', 'uploaded_at']
+        # removed_*: only an admin sets these, through the Admin Portal.
+        read_only_fields = [
+            'id', 'status', 'structured_data', 'uploaded_at', 'removed_at', 'removal_reason',
+        ]
         # PDFs and photos only, checked by content (documents/validators.py).
         extra_kwargs = {'file': {'validators': [validate_upload]}}
 

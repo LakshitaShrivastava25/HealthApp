@@ -72,6 +72,16 @@ class Document(models.Model):
     # The person said "not a duplicate" â€” no content check links it again.
     duplicate_check_dismissed = models.BooleanField(default=False)
 
+    # Removed by an admin: a wrong, unreadable or misfiled upload. The row
+    # and the stored file are both kept — this hides it from the patient and
+    # from everything derived from it, and an admin can put it back. Nothing
+    # in the app destroys an upload.
+    removed_at = models.DateTimeField(null=True, blank=True)
+    removed_by = models.ForeignKey(
+        'accounts.Account', null=True, blank=True, on_delete=models.SET_NULL, related_name='+'
+    )
+    removal_reason = models.CharField(max_length=300, blank=True)
+
     class Meta:
         ordering = ['-uploaded_at']
 
